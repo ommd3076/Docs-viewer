@@ -81,6 +81,27 @@ test('sanitizeDocumentHtml neutralizes scripts, inline macros, and unsolicited e
   assert.equal(result.externalLinksSanitized, 1);
 });
 
+test('sanitizeDocumentHtml blocks form tags, nested script bypasses, data URIs, and escapes URL attributes', () => {
+  const bypassAttempt = [
+    '<form action="https://phish.example.com"><input name="pw" /></form>',
+    '<scr<script></script>ipt>alert(1)</scr</script>ipt>',
+    '<script>alert(2)</script >',
+    '<a href="data:text/html,<script>alert(3)</script>">Data</a>',
+    '<a href=javascript:alert(4)>Unquoted</a>',
+    '<button formaction="javascript:alert(5)">Btn</button>',
+    '<a href=\'javascript:alert("6")\'>OppositeQuote</a>',
+    "<a href='https://example.com/?q=<tag>&x=\"1\"'>Ref</a>",
+  ].join('\n');
+
+  const result = sanitizeDocumentHtml(bypassAttempt);
+  assert.ok(!/<form\b/i.test(result.sanitizedHtml));
+  assert.ok(!/<script\b/i.test(result.sanitizedHtml));
+  assert.ok(!/data:text\/html/i.test(result.sanitizedHtml));
+  assert.ok(!/javascript:/i.test(result.sanitizedHtml));
+  assert.ok(result.sanitizedHtml.includes('&lt;tag&gt;&amp;x=&quot;1&quot;'));
+  assert.equal(result.externalLinksSanitized, 1);
+});
+
 test('computeDocumentDiff calculates line and structural section deltas', () => {
   const docA = {
     id: 'doc-a',
