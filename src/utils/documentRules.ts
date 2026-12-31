@@ -189,14 +189,26 @@ export function sanitizeDocumentHtml(rawHtml: string): {
 
   let html = rawHtml;
 
-  // Strip dangerous script/object tags
-  html = html.replace(
-    /<(script|iframe|object|embed|applet|meta|base)\b[^>]*>([\s\S]*?<\/\1>)?/gi,
-    () => {
+  const escapeHtmlAttr = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  // Strip dangerous active/embedded tags repeatedly until fixed point to prevent
+  // nested reconstruction bypasses (e.g., <scr<script></script>ipt>).
+  const dangerousTagRegex =
+    /<(script|iframe|object|embed|applet|form|meta|base)\b[^>]*>([\s\S]*?<\/\1\s*>)?/gi;
+  for (let pass = 0; pass < 10; pass += 1) {
+    const next = html.replace(dangerousTagRegex, () => {
       macrosNeutralized += 1;
       return '';
-    },
-  );
+    });
+    if (next === html) break;
+    html = next;
+  }
 
   // Strip inline event handlers like onload="...", onerror="..."
   html = html.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, () => {
@@ -204,30 +216,31 @@ export function sanitizeDocumentHtml(rawHtml: string): {
     return '';
   });
 
-  // Neutralize javascript: or vbscript: URIs
+  // Neutralize javascript:, vbscript:, or data:text/html URIs (quoted or unquoted, allowing opposite quote inside)
   html = html.replace(
-    /(href|src|action)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html):[^"']*\2/gi,
-    (_m, attr, quote) => {
+    /\b(href|src|action|formaction|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*[:,;][^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*[:,;][^']*'|(?:\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*[:,;][^\s>]*))/gi,
+    (_m, attr) => {
       macrosNeutralized += 1;
-      return `${attr}=${quote}#blocked-script${quote}`;
+      return `${attr}="#blocked-script"`;
     },
   );
 
   // Block external image/media/stylesheet fetches (http://, https://, //)
   html = html.replace(
-    /\b(src|poster|background)\s*=\s*(["'])\s*(?:https?:)?\/\/[^"']+\2/gi,
-    (_m, attr, quote) => {
+    /\b(src|poster|background)\s*=\s*(?:"\s*(?:https?:)?\/\/[^"]+"|'\s*(?:https?:)?\/\/[^']+')/gi,
+    (_m, attr) => {
       networkRequestsBlocked += 1;
-      return `${attr}=${quote}data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='36'><rect width='100%25' height='100%25' rx='6' fill='%231C1E21'/><text x='10' y='22' fill='%23FDE047' font-family='monospace' font-size='10'>Blocked External URL</text></svg>${quote}`;
+      return `${attr}="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='36'><rect width='100%25' height='100%25' rx='6' fill='%231C1E21'/><text x='10' y='22' fill='%23FDE047' font-family='monospace' font-size='10'>Blocked External URL</text></svg>"`;
     },
   );
 
   // Rewrite external <a href="https://..."> so they don't prefetch or auto-navigate
   html = html.replace(
-    /\bhref\s*=\s*(["'])\s*(https?:\/\/[^"']+)\1/gi,
-    (_m, quote, url) => {
+    /\bhref\s*=\s*(?:"\s*(https?:\/\/[^"]+)"|'\s*(https?:\/\/[^']+)')/gi,
+    (_m, dqUrl, sqUrl) => {
       externalLinksSanitized += 1;
-      return `href=${quote}#external-blocked${quote} data-blocked-external-url=${quote}${url}${quote} title=${quote}External link blocked by VaultDocs Privacy Sandbox: ${url}${quote}`;
+      const safeUrl = escapeHtmlAttr(dqUrl ?? sqUrl);
+      return `href="#external-blocked" data-blocked-external-url="${safeUrl}" title="External link blocked by VaultDocs Privacy Sandbox: ${safeUrl}"`;
     },
   );
 
